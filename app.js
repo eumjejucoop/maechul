@@ -1,6 +1,6 @@
 'use strict';
 // 시트와 연결되는 주소(구글 Apps Script 배포 주소)
-const API_URL = '';
+const API_URL = 'https://script.google.com/macros/s/AKfycbxcq8k_bdWkJKauYxoHqaLvIz8Z2PlcoCFOAjijVwFSC9isLaDstkztZA5HcCwBti45eA/exec';
 
 const TOKEN = 'maechul_token';
 const S = { token: read(TOKEN), rows: null, lists: null, month: ymd(new Date()).slice(0, 7), at: 0, seq: 0 };
