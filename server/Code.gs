@@ -134,18 +134,41 @@ function readAll_(sh) {
   return sh.getRange(2, 1, sh.getMaxRows() - 1, 15).getValues().map(function (v, i) { return toRow_(v, i + 2, tz); });
 }
 
+// 구글 쪽 기능을 줄마다 부르면 몇 초씩 걸려서, 되도록 여기서 바로 계산합니다.
+let sameTz_ = null;
+const dayCache_ = {};
+function day_(d, tz) {
+  const t = d.getTime();
+  if (dayCache_[t]) return dayCache_[t];
+  if (sameTz_ === null) sameTz_ = Session.getScriptTimeZone() === tz;
+  const p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return dayCache_[t] = sameTz_ ? d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+    : Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+}
+
+function mark_(s) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (b >>> 0).toString(36) + '-' + (a >>> 0).toString(36);
+}
+
 function toRow_(v, rowNo, tz) {
   const o = {};
   KEYS.forEach(function (k) {
     let x = v[COL[k] - 1];
-    if (x instanceof Date) x = Utilities.formatDate(x, tz, 'yyyy-MM-dd');
+    if (x instanceof Date) x = day_(x, tz);
     o[k] = NUMS.indexOf(k) >= 0 ? (typeof x === 'number' ? x : '') : String(x);
   });
   const all = KEYS.map(function (k) { return o[k]; });
   const empty = all.every(function (x) { return x === ''; });
   // ver: 이 줄의 내용 지문. 고치거나 지울 때 다른 줄을 건드리지 않도록 확인하는 데 씁니다.
-  const ver = empty ? '' : Utilities.base64EncodeWebSafe(
-    Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(all), Utilities.Charset.UTF_8)).slice(0, 16);
+  const ver = empty ? '' : mark_(JSON.stringify(all));
   return Object.assign({ row: rowNo, ver: ver }, o);
 }
 
@@ -212,14 +235,27 @@ function cell_(k, x, tz) {
   return x;
 }
 
-function write_(sh, rowNo, o) {
+function write_(sh, rowNo, o, isNew) {
   const tz = book_().getSpreadsheetTimeZone();
-  Object.keys(o).forEach(function (k) {
-    const c = sh.getRange(rowNo, COL[k]);
-    if (DATES.indexOf(k) >= 0) c.setNumberFormat('yyyy-mm-dd');
-    if (NUMS.indexOf(k) >= 0) c.setNumberFormat('#,##0');
-    c.setValue(cell_(k, o[k], tz));
-  });
+  if (isNew) {
+    // 새 줄은 한 번에 적습니다(칸마다 적으면 느림). 상태(13)와 월(16)은 건너뜁니다.
+    const v = Array(15).fill(''), f = Array(12).fill('@');
+    KEYS.forEach(function (k) {
+      if (o[k] !== undefined) v[COL[k] - 1] = cell_(k, o[k], tz);
+      if (DATES.indexOf(k) >= 0) f[COL[k] - 1] = 'yyyy-mm-dd';
+      else if (NUMS.indexOf(k) >= 0) f[COL[k] - 1] = '#,##0';
+      else if (COL[k] <= 12) f[COL[k] - 1] = 'General';
+    });
+    sh.getRange(rowNo, 1, 1, 12).setNumberFormats([f]).setValues([v.slice(0, 12)]);
+    sh.getRange(rowNo, 14, 1, 2).setValues([v.slice(13, 15)]);
+  } else {
+    Object.keys(o).forEach(function (k) {
+      const c = sh.getRange(rowNo, COL[k]);
+      if (DATES.indexOf(k) >= 0) c.setNumberFormat('yyyy-mm-dd');
+      if (NUMS.indexOf(k) >= 0) c.setNumberFormat('#,##0');
+      c.setValue(cell_(k, o[k], tz));
+    });
+  }
   return toRow_(sh.getRange(rowNo, 1, 1, 15).getValues()[0], rowNo, tz);
 }
 
@@ -236,7 +272,7 @@ function add_(d, rid) {
   let last = 1;
   rows.forEach(function (r) { if (r.ver) last = r.row; });
   if (last >= sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 200);
-  const made = write_(sh, last + 1, o);
+  const made = write_(sh, last + 1, o, true);
   if (rid) cache.put(key, made.ver, 21600);
   return made;
 }
